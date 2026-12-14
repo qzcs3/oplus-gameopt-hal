@@ -1,0 +1,100 @@
+#pragma once
+
+#include <atomic>
+#include <cstdint>
+#include <map>
+#include <mutex>
+#include <optional>
+#include <string>
+
+namespace oplus::gameopt {
+
+// Pure (binder-free) core of the donor GameOptHalService dispatch layer.
+// Everything here mirrors semantics recovered by decompiling the donor
+// vendor.oplus.hardware.gameopt-service (see
+// patches/Decompilation/oplus-gameopt/oplus-gameopt_V2/RE_SUMMARY.md):
+//
+//  - setCallback/unsetCallback return -1 for a null callback, 0 otherwise;
+//    the donor's unsetCallback notably does NOT unregister anything.
+//  - registerCallback(name, cb) with a null callback or an empty name is
+//    logged and dropped; a successful registration lazily creates the GPA
+//    service object, without which all notifyCommon* calls are no-ops.
+//  - notifyGameInfo special types: 141 sets a flag from the payload's
+//    emptiness and still goes to the bus; 142 (with the flag set) is a
+//    scene-change request parsed from "value[+a+b]"; 143 is a frame-result
+//    report; 151 is a logic-start notification (atoll of payload); 185 is a
+//    direct GMS-to-GameOpt forward; 900 goes to the scene message server;
+//    everything else is a plain bus message with what=type.
+//  - notifyTGPAfps always returns 0.
+class GameOptCore {
+ public:
+  enum class GameInfoRoute {
+    kBus,                 // GameMsgServer::sendMsg(what=type, str1=json)
+    kSceneBus,            // type 900: SceneMsgServer::sendMessage
+    kSceneChange,         // type 142 with scene flag: parse + scene requests
+    kScheduleFrameResult, // type 143
+    kLogicStart,          // type 151
+    kGmsDirect,           // type 185
+  };
+
+  struct SceneChange {
+    int64_t value = 0;                 // stoll(first token)
+    std::optional<int32_t> sceneA;     // atoi(second token), scene 0x17
+    std::optional<int32_t> sceneB;     // atoi(third token), scene 0x18
+  };
+
+  struct GameInfoDecision {
+    GameInfoRoute route;
+    int64_t logicStartTime = 0;  // valid for kLogicStart
+    SceneChange scene;           // valid for kSceneChange
+  };
+
+  // Returns 0 on success, -1 when the callback is null (donor).
+  int32_t SetCallback(bool isNull);
+  // Donor quirk: only the null check happens here; nothing is unregistered.
+  int32_t UnsetCallback(bool isNull) const;
+  bool HasCallback() const;
+
+  // GPA named-callback channel. Returns true when stored.
+  bool RegisterCallback(const std::string& name, bool isNull);
+  void UnregisterCallback(const std::string& name);
+  bool GpaActive() const;
+  size_t NamedCallbackCount() const;
+
+  void SetKeyThread(const std::string& name);
+  const std::string& KeyThread() const { return key_thread_; }
+
+  GameInfoDecision NotifyGameInfo(int32_t type, const std::string& jsonData);
+  bool NotifyCommonDropCheck() const { return gpa_active_.load(); }
+
+  void NotifySFBufferProduced(int32_t surfaceId, int64_t produceTime);
+  void NotifySchedFrameTime(int32_t bufferNum, int64_t produceTime,
+                            int64_t consumeTime, int64_t reserveTime);
+  int32_t NotifyTgpaFps(int32_t tgpaId);
+
+  int64_t LastTargetFps() const { return last_target_fps_.load(); }
+  int64_t FrameBufferProduceCount() const { return frame_count_.load(); }
+  bool SceneFlag() const { return scene_flag_.load(); }
+  bool UxRegistered() const { return ux_registered_.load(); }
+
+ private:
+  static SceneChange ParseSceneChange(const std::string& json);
+
+  mutable std::mutex mutex_;
+  bool has_callback_ = false;
+  std::map<std::string, bool> named_callbacks_;  // name -> present
+  bool gpa_active_flag_ = false;
+  std::string key_thread_;
+
+  std::atomic<bool> scene_flag_{false};
+  std::atomic<bool> ux_registered_{false};
+  std::atomic<bool> gpa_active_{false};
+  std::atomic<int64_t> last_target_fps_{0};
+  std::atomic<int64_t> frame_count_{0};
+  std::atomic<int64_t> last_surface_{0};
+  std::atomic<int64_t> last_produce_{0};
+  std::atomic<int64_t> last_consume_{0};
+  std::atomic<int64_t> last_reserve_{0};
+};
+
+}  // namespace oplus::gameopt

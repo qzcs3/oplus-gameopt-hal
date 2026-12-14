@@ -1,1 +1,5 @@
 standalone/build/
+/standalone/build/
+/standalone/dist/
+/build/
+*.orig

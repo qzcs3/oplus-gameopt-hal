@@ -1,10 +1,15 @@
-// vendor.oplus.hardware.gameopt.IGameCallback
+// vendor.oplus.hardware.gameopt.IGameCallback — donor version 2.
 //
 // Recovered from the shipped AIDL Java backend
-//   system_ext/framework/vendor.oplus.hardware.gameopt-V1-java.jar
+//   system_ext/framework/vendor.oplus.hardware.gameopt-V2-java.jar
 //   (classes.dex, class vendor/oplus/hardware/gameopt/IGameCallback)
 //
 // Descriptor : vendor.oplus.hardware.gameopt.IGameCallback
+// Version    : 2 (BnGameCallback::getInterfaceVersion() in the donor V2 NDK
+//              library returns 2; the V2 jar's HASH field is
+//              79187eecf42abc41850736c8590e8c5e0bea0660, shared with
+//              IGameOptHalService — the pair is frozen together)
+// Method set and transaction order are unchanged from V1.
 // Transaction ids are FIRST_CALL_TRANSACTION + declaration order and were read
 // out of IGameCallback$Stub$Proxy transact() call sites:
 //   1 onNotify        2 onReadTop        3 onFrameLimit     4 onBigDataReport

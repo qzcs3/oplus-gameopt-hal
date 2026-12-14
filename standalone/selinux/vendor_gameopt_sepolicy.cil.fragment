@@ -1,0 +1,71 @@
+; Reference SELinux CIL fragment for Samsung Galaxy A52s 5G (plat_sepolicy_vers=30.0)
+; HAL-M14: OPlus GameOpt AIDL HAL
+;   vendor.oplus.hardware.gameopt.IGameOptHalService/default  (V2, 79187eec...)
+;
+; Stage into target/vendor/etc/selinux/{vendor_sepolicy.cil,\
+; vendor_service_contexts,vendor_file_contexts} together with the binary, rc
+; and manifest. Compile-check on device:
+;
+;   secilc -m -M true -G -N -c 31 plat_sepolicy.cil system_ext_sepolicy.cil \
+;          product_sepolicy.cil plat_pub_versioned.cil vendor_sepolicy.cil \
+;          -o out.policy -f /dev/null
+;
+; Donor (Ace 6) uses domains hal_gameopt_oplus_aidl{,_server,_client} with
+; service hal_gameopt_aidl_service; we mirror our own oplus_hal_* naming.
+; Live clients on the A52s: oiface (u:r:oiface, root) and the Game Space
+; service app (u:r:oplus_game_service) — both defined unversioned in
+; system_ext_sepolicy.cil (no _30_0 aliases exist); system_server is
+; allowed for framework probes.
+;
+; --- vendor_service_contexts ---
+; vendor.oplus.hardware.gameopt.IGameOptHalService/default u:object_r:oplus_hal_gameopt_service:s0
+;
+; --- vendor_file_contexts ---
+; /(vendor|system/vendor|odm)/bin/hw/vendor\.oplus\.hardware\.gameopt-service u:object_r:oplus_hal_gameopt_exec:s0
+
+; === HAL-M14: OPlus GameOpt AIDL HAL (V2) ===
+(type oplus_hal_gameopt)
+(roletype object_r oplus_hal_gameopt)
+(type oplus_hal_gameopt_exec)
+(roletype object_r oplus_hal_gameopt_exec)
+(type oplus_hal_gameopt_service)
+(roletype object_r oplus_hal_gameopt_service)
+
+(typeattribute hal_oplus_gameopt)
+(typeattribute hal_oplus_gameopt_client)
+(typeattribute hal_oplus_gameopt_server)
+
+(typeattributeset domain (oplus_hal_gameopt))
+(typeattributeset halserverdomain (oplus_hal_gameopt))
+(typeattributeset mlstrustedsubject (oplus_hal_gameopt))
+(typeattributeset hal_oplus_gameopt (oplus_hal_gameopt))
+(typeattributeset hal_oplus_gameopt_server (oplus_hal_gameopt))
+(typeattributeset hal_oplus_gameopt_client (oiface oplus_game_service system_server_30_0 dumpstate_30_0))
+(typeattributeset file_type (oplus_hal_gameopt_exec))
+(typeattributeset exec_type (oplus_hal_gameopt_exec))
+(typeattributeset vendor_file_type (oplus_hal_gameopt_exec))
+(typeattributeset hal_service_type (oplus_hal_gameopt_service))
+(typeattributeset vendor_service (oplus_hal_gameopt_service))
+(typeattributeset service_manager_type (oplus_hal_gameopt_service))
+
+; Init domain transition (rc: service gameopt_hal_service-1-0, user system)
+(allow init_30_0 oplus_hal_gameopt_exec (file (read getattr map execute open)))
+(allow init_30_0 oplus_hal_gameopt (process (transition siginh rlimitinh)))
+(dontaudit init_30_0 oplus_hal_gameopt (process (noatsecure)))
+(allow oplus_hal_gameopt oplus_hal_gameopt_exec (file (read getattr map execute open entrypoint)))
+(typetransition init_30_0 oplus_hal_gameopt_exec process oplus_hal_gameopt)
+
+; ServiceManager & Binder IPC
+(allow hal_oplus_gameopt_server oplus_hal_gameopt_service (service_manager (add find)))
+(allow hal_oplus_gameopt_client oplus_hal_gameopt_service (service_manager (find)))
+(dontaudit untrusted_app_30_0 oplus_hal_gameopt_service (service_manager (find)))
+; adb shell integrity probes (sha256sum/getfattr on the daemon binary)
+(dontaudit shell oplus_hal_gameopt_exec (file (read)))
+(allow hal_oplus_gameopt_client hal_oplus_gameopt_server (binder (call transfer)))
+(allow hal_oplus_gameopt_server hal_oplus_gameopt_client (binder (call transfer)))
+(allow hal_oplus_gameopt_client hal_oplus_gameopt_server (fd (use)))
+(allow hal_oplus_gameopt_server servicemanager_30_0 (binder (call transfer)))
+(allow servicemanager_30_0 hal_oplus_gameopt_server (binder (call transfer)))
+(allow servicemanager_30_0 hal_oplus_gameopt_server (dir (search)))
+(allow servicemanager_30_0 hal_oplus_gameopt_server (file (read open)))
+(allow servicemanager_30_0 hal_oplus_gameopt_server (process (getattr)))

@@ -1,0 +1,178 @@
+#include "GameOptService.h"
+
+#include <mutex>
+
+#define LOG_TAG "gameoptHal"
+#include <log/log.h>
+
+namespace oplus::gameopt {
+namespace {
+
+using ::aidl::vendor::oplus::hardware::gameopt::IGameCallback;
+
+const char* RouteName(GameOptCore::GameInfoRoute route) {
+  switch (route) {
+    case GameOptCore::GameInfoRoute::kBus:
+      return "bus";
+    case GameOptCore::GameInfoRoute::kSceneBus:
+      return "scene-bus";
+    case GameOptCore::GameInfoRoute::kSceneChange:
+      return "scene-change";
+    case GameOptCore::GameInfoRoute::kScheduleFrameResult:
+      return "schedule-frame-result";
+    case GameOptCore::GameInfoRoute::kLogicStart:
+      return "logic-start";
+    case GameOptCore::GameInfoRoute::kGmsDirect:
+      return "gms-direct";
+  }
+  return "?";
+}
+
+}  // namespace
+
+ndk::ScopedAStatus GameOptService::notifyGameInfo(int32_t type,
+                                                  const std::string& jsonData) {
+  const auto decision = core_.NotifyGameInfo(type, jsonData);
+  const char* extra = "";
+  std::string extra_storage;
+  if (decision.route == GameOptCore::GameInfoRoute::kSceneChange) {
+    extra_storage = " value=" + std::to_string(decision.scene.value);
+    if (decision.scene.sceneA.has_value()) {
+      extra_storage += " scene17=" + std::to_string(*decision.scene.sceneA);
+    }
+    if (decision.scene.sceneB.has_value()) {
+      extra_storage += " scene18=" + std::to_string(*decision.scene.sceneB);
+    }
+    extra = extra_storage.c_str();
+  } else if (decision.route == GameOptCore::GameInfoRoute::kLogicStart) {
+    extra_storage = " time=" + std::to_string(decision.logicStartTime);
+    extra = extra_storage.c_str();
+  }
+  ALOGD("notifyGameInfo type:%d route=%s%s", type, RouteName(decision.route), extra);
+  return ndk::ScopedAStatus::ok();
+}
+
+ndk::ScopedAStatus GameOptService::notifySFBufferProduced(int32_t surfaceId,
+                                                          int64_t produceTime) {
+  core_.NotifySFBufferProduced(surfaceId, produceTime);
+  ALOGV("notifySFBufferProduced surfaceId=%d produceTime=%lld", surfaceId,
+        static_cast<long long>(produceTime));
+  return ndk::ScopedAStatus::ok();
+}
+
+ndk::ScopedAStatus GameOptService::notifyTGPAfps(int32_t tgpaId,
+                                                 int32_t* _aidl_return) {
+  ALOGD("notifyTGPAfps targetFps:%d", tgpaId);
+  *_aidl_return = core_.NotifyTgpaFps(tgpaId);
+  return ndk::ScopedAStatus::ok();
+}
+
+ndk::ScopedAStatus GameOptService::setCallback(
+    const std::shared_ptr<IGameCallback>& callback, int32_t* _aidl_return) {
+  ALOGI("GameOptHalService setCallback");
+  const int32_t result = core_.SetCallback(callback == nullptr);
+  if (callback == nullptr) {
+    ALOGW("gameopthalservice::setCallback get nullptr");
+  } else {
+    std::lock_guard<std::mutex> lock(mutex_);
+    callback_ = callback;
+  }
+  *_aidl_return = result;
+  return ndk::ScopedAStatus::ok();
+}
+
+ndk::ScopedAStatus GameOptService::setKeyThread(const std::string& keyThread) {
+  ALOGD("setKeyThread: %s", keyThread.c_str());
+  if (keyThread.empty()) {
+    ALOGW("invalid params");
+    return ndk::ScopedAStatus::ok();
+  }
+  core_.SetKeyThread(keyThread);
+  return ndk::ScopedAStatus::ok();
+}
+
+ndk::ScopedAStatus GameOptService::unsetCallback(
+    const std::shared_ptr<IGameCallback>& callback, int32_t* _aidl_return) {
+  ALOGI("GameOptHalService unsetCallback");
+  const int32_t result = core_.UnsetCallback(callback == nullptr);
+  if (callback == nullptr) {
+    ALOGI("gameopthalservice::unsetcallback get nullptr");
+  }
+  // Donor-verified: nothing is unregistered here (callback_ intentionally
+  // kept). See GameOptCore::UnsetCallback.
+  *_aidl_return = result;
+  return ndk::ScopedAStatus::ok();
+}
+
+ndk::ScopedAStatus GameOptService::registerCallback(
+    const std::string& name, const std::shared_ptr<IGameCallback>& callback) {
+  ALOGI("GameOptHalService registerCallback %s", name.c_str());
+  if (!core_.RegisterCallback(name, callback == nullptr)) {
+    ALOGW("registerCallback %s is nullptr", name.c_str());
+    return ndk::ScopedAStatus::ok();
+  }
+  std::lock_guard<std::mutex> lock(mutex_);
+  named_callbacks_[name] = callback;
+  return ndk::ScopedAStatus::ok();
+}
+
+ndk::ScopedAStatus GameOptService::unregisterCallback(const std::string& name) {
+  ALOGI("GameOptHalService unregisterCallback %s", name.c_str());
+  if (name.empty()) {
+    ALOGW("unregisterCallback %s is nullptr", name.c_str());
+    return ndk::ScopedAStatus::ok();
+  }
+  core_.UnregisterCallback(name);
+  std::lock_guard<std::mutex> lock(mutex_);
+  named_callbacks_.erase(name);
+  return ndk::ScopedAStatus::ok();
+}
+
+ndk::ScopedAStatus GameOptService::notifyCommonIntValue(int32_t type,
+                                                        int64_t value) {
+  ALOGV("notifyCommonIntValue type: %d, value %lld", type,
+        static_cast<long long>(value));
+  return ndk::ScopedAStatus::ok();
+}
+
+ndk::ScopedAStatus GameOptService::notifyCommonStringValue(
+    int32_t type, const std::string& value) {
+  ALOGV("notifyCommonStringValue type: %d, value %s", type, value.c_str());
+  return ndk::ScopedAStatus::ok();
+}
+
+ndk::ScopedAStatus GameOptService::notifyCommonIntPair(int32_t type, int32_t key,
+                                                       int64_t value) {
+  ALOGV("notifyCommonIntPair type: %d, key: %d, value %ld", type, key,
+        static_cast<long>(value));
+  return ndk::ScopedAStatus::ok();
+}
+
+ndk::ScopedAStatus GameOptService::notifyCommonStringPair(
+    int32_t type, const std::string& key, const std::string& value) {
+  ALOGV("notifyCommonStringPair type: %d, key: %s, value %s", type, key.c_str(),
+        value.c_str());
+  return ndk::ScopedAStatus::ok();
+}
+
+ndk::ScopedAStatus GameOptService::notifySchedFrameTime(int32_t bufferNum,
+                                                        int64_t produceTime,
+                                                        int64_t consumeTime,
+                                                        int64_t reserveTime) {
+  core_.NotifySchedFrameTime(bufferNum, produceTime, consumeTime, reserveTime);
+  ALOGV("notifySchedFrameTime bufferNum: %d, produce: %lld, consume: %lld, "
+        "reserve: %lld",
+        bufferNum, static_cast<long long>(produceTime),
+        static_cast<long long>(consumeTime), static_cast<long long>(reserveTime));
+  return ndk::ScopedAStatus::ok();
+}
+
+ndk::ScopedAStatus GameOptService::notifyRptStatus(int32_t totalRp,
+                                                   int32_t currentRp,
+                                                   int64_t time) {
+  ALOGV("notifyRptStatus totalRp: %d, currentRp: %d, time: %lld", totalRp,
+        currentRp, static_cast<long long>(time));
+  return ndk::ScopedAStatus::ok();
+}
+
+}  // namespace oplus::gameopt
