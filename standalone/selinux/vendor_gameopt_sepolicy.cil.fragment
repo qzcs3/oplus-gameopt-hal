@@ -69,3 +69,9 @@
 (allow servicemanager_30_0 hal_oplus_gameopt_server (dir (search)))
 (allow servicemanager_30_0 hal_oplus_gameopt_server (file (read open)))
 (allow servicemanager_30_0 hal_oplus_gameopt_server (process (getattr)))
+
+; HAL-M14b: GameOpt boost floors write cpufreq scaling_min_freq
+; (policy0/policy4 sysfs_devices_system_cpu nodes, SM7325-clamped values,
+; originals restored on release).
+(allow oplus_hal_gameopt sysfs_devices_system_cpu (dir (search read open getattr)))
+(allow oplus_hal_gameopt sysfs_devices_system_cpu (file (read write open getattr)))

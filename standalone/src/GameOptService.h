@@ -13,13 +13,12 @@ namespace oplus::gameopt {
 
 // vendor.oplus.hardware.gameopt.IGameOptHalService/default (V2)
 //
-// Donor dispatch layer ported faithfully (see GameOptCore). The donor's
-// downstream strategy/GPA engines (freq boosting, Q-learning frame
-// analysis, GameoptIoctl) run on OPlus kernel interfaces that do not exist
-// on the A52s, so bus messages are accepted and logged but produce no
-// hardware action and no synthetic callbacks. Registered callbacks are
-// held exactly as the donor holds them; nothing is ever invoked
-// fabricately.
+// Donor dispatch layer ported faithfully (see GameOptCore). Boost decisions
+// the donor applied through its strategy engine + perf locks are applied
+// here as cpufreq scaling_min_freq floors (HAL-M14b, SM7325-clamped,
+// restored on release); oiface is paused at boot (see init rc) so the two
+// boost writers cannot fight over the same nodes. GPA frame analysis and
+// synthesized callbacks remain donor-internal and are not fabricated.
 class GameOptService final
     : public aidl::vendor::oplus::hardware::gameopt::BnGameOptHalService {
  public:
@@ -55,7 +54,15 @@ class GameOptService final
                                      int64_t time) override;
 
  private:
+  // Applies a boost tier as scaling_min_freq floors (HAL-M14b). Original
+  // floors are captured on first apply and restored on kOff. Returns true
+  // when a tier containing floors was written.
+  bool ApplyBoost(GameOptCore::BoostTier tier);
+
   GameOptCore core_;
+  GameOptCore::BoostTier applied_tier_ = GameOptCore::BoostTier::kOff;
+  int32_t saved_policy0_min_ = -1;
+  int32_t saved_policy4_min_ = -1;
   std::mutex mutex_;
   std::shared_ptr<aidl::vendor::oplus::hardware::gameopt::IGameCallback> callback_;
   std::map<std::string,

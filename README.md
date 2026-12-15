@@ -5,9 +5,9 @@ A standalone C++ implementation of the OPlus gameopt AIDL HAL service.
 > **A52s / ColorOS 17 port (HAL-M14, 2026-12-14):** the shipped implementation
 > is the clean-room C++ tree in `standalone/` (NDK 27 + AIDL 34) serving the
 > donor's **V2** interface (`79187eec…`, all 14 transactions — the upstream
-> `src/` tree implements V1's six). Donor strategy/GPA engines are replaced
-> by the verified dispatch layer only: no hardware action, no fabricated
-> callbacks. See `standalone/` and the root project's
+> `src/` tree implements V1's six). Donor strategy decisions are applied as SM7325-clamped cpufreq
+> floors (HAL-M14b; oiface paused at boot so boost writers cannot
+> conflict); GPA frame analysis is not fabricated. See `standalone/` and the root project's
 > `patches/Decompilation/oplus-gameopt/oplus-gameopt_V2/RE_SUMMARY.md`.
 
 ## What it does

@@ -72,6 +72,27 @@ class GameOptCore {
                             int64_t consumeTime, int64_t reserveTime);
   int32_t NotifyTgpaFps(int32_t tgpaId);
 
+  // Boost tiers (HAL-M14b): the donor's strategy engine turned TGPA fps and
+  // GAME_MODE events into cpufreq floors via perf locks. This port applies
+  // the same decisions as scaling_min_freq floors on the A52s policies
+  // (policy0 = cpu0-5, max 1804800 kHz; policy4 = cpu6-7, max 2400000 kHz),
+  // clamped to verified available frequencies. Thermal capping still
+  // applies on top via the cpufreq thermal restriction.
+  enum class BoostTier { kOff = 0, kLow = 1, kMid = 2, kHigh = 3 };
+
+  static BoostTier TierForFps(int32_t fps);
+  // notifyGameInfo type 103 (GAME_MODE) payloads carry BALANCE / POWERSAVE /
+  // HIGHPERF (XMODE) strings, forwarded verbatim by the donor bus.
+  static BoostTier TierForGameMode(const std::string& jsonData);
+  // {policy0_kHz, policy4_kHz} floors; {0,0} for kOff (restore defaults).
+  static std::pair<int32_t, int32_t> FloorsForTier(BoostTier tier);
+
+  BoostTier OnTgpaFps(int32_t fps);
+  BoostTier OnGameMode(const std::string& jsonData);
+  BoostTier CurrentTier() const {
+    return static_cast<BoostTier>(tier_.load());
+  }
+
   int64_t LastTargetFps() const { return last_target_fps_.load(); }
   int64_t FrameBufferProduceCount() const { return frame_count_.load(); }
   bool SceneFlag() const { return scene_flag_.load(); }
@@ -95,6 +116,7 @@ class GameOptCore {
   std::atomic<int64_t> last_produce_{0};
   std::atomic<int64_t> last_consume_{0};
   std::atomic<int64_t> last_reserve_{0};
+  std::atomic<int> tier_{0};
 };
 
 }  // namespace oplus::gameopt

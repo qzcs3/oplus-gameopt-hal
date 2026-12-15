@@ -147,6 +147,13 @@ service gameopt_hal_service-1-0 /vendor/bin/hw/vendor.oplus.hardware.gameopt-ser
     user system
     group system
     interface aidl vendor.oplus.hardware.gameopt.IGameOptHalService/default
+
+# HAL-M14b: GameOpt (this service) owns cpufreq boosting on the A52s.
+# Pause oiface (its own rc starts it from persist.sys.oiface.enable=1/2 at
+# boot_completed) so the two boost writers cannot fight over
+# scaling_min_freq. Reversible: remove this block and set the prop back.
+on boot
+    setprop persist.sys.oiface.enable 0
 EOF
 
 cat > "$DIST/vendor/etc/vintf/manifest/manifest_oplus_gameopt.xml" <<'EOF'

@@ -1,6 +1,13 @@
 #include "GameOptService.h"
 
+#include <fcntl.h>
+#include <sys/stat.h>
+#include <unistd.h>
+
+#include <cstdio>
+#include <cstdlib>
 #include <mutex>
+#include <string>
 
 #define LOG_TAG "gameoptHal"
 #include <log/log.h>
@@ -28,7 +35,68 @@ const char* RouteName(GameOptCore::GameInfoRoute route) {
   return "?";
 }
 
+constexpr const char* kPolicy0MinFreq =
+    "/sys/devices/system/cpu/cpufreq/policy0/scaling_min_freq";
+constexpr const char* kPolicy4MinFreq =
+    "/sys/devices/system/cpu/cpufreq/policy4/scaling_min_freq";
+
+bool ReadIntFile(const char* path, int32_t* out) {
+  FILE* file = ::fopen(path, "re");
+  if (file == nullptr) return false;
+  char buffer[64];
+  const char* got = ::fgets(buffer, sizeof(buffer), file);
+  ::fclose(file);
+  if (got == nullptr) return false;
+  *out = static_cast<int32_t>(std::strtol(buffer, nullptr, 10));
+  return true;
+}
+
+bool WriteIntFile(const char* path, int32_t value) {
+  const int fd = ::open(path, O_WRONLY | O_CLOEXEC);
+  if (fd < 0) return false;
+  const std::string text = std::to_string(value);
+  const ssize_t written = ::write(fd, text.data(), text.size());
+  ::close(fd);
+  return written == static_cast<ssize_t>(text.size());
+}
+
 }  // namespace
+
+bool GameOptService::ApplyBoost(GameOptCore::BoostTier tier) {
+  std::lock_guard<std::mutex> lock(mutex_);
+  if (tier == applied_tier_) {
+    return tier != GameOptCore::BoostTier::kOff;
+  }
+  const auto floors = GameOptCore::FloorsForTier(tier);
+  if (tier == GameOptCore::BoostTier::kOff) {
+    bool restored = true;
+    if (saved_policy0_min_ >= 0) {
+      restored &= WriteIntFile(kPolicy0MinFreq, saved_policy0_min_);
+    }
+    if (saved_policy4_min_ >= 0) {
+      restored &= WriteIntFile(kPolicy4MinFreq, saved_policy4_min_);
+    }
+    ALOGI("GameOpt boost off (restored=%d)", restored ? 1 : 0);
+    applied_tier_ = tier;
+    return false;
+  }
+  if (saved_policy0_min_ < 0) {
+    ReadIntFile(kPolicy0MinFreq, &saved_policy0_min_);
+  }
+  if (saved_policy4_min_ < 0) {
+    ReadIntFile(kPolicy4MinFreq, &saved_policy4_min_);
+  }
+  const bool ok0 = WriteIntFile(kPolicy0MinFreq, floors.first);
+  const bool ok4 = WriteIntFile(kPolicy4MinFreq, floors.second);
+  ALOGI("GameOpt boost tier=%d policy0 %d->%d policy4 %d->%d (ok=%d%d)",
+        static_cast<int>(tier), saved_policy0_min_, floors.first,
+        saved_policy4_min_, floors.second, ok0 ? 1 : 0, ok4 ? 1 : 0);
+  if (ok0 && ok4) {
+    applied_tier_ = tier;
+    return true;
+  }
+  return false;
+}
 
 ndk::ScopedAStatus GameOptService::notifyGameInfo(int32_t type,
                                                   const std::string& jsonData) {
@@ -49,6 +117,9 @@ ndk::ScopedAStatus GameOptService::notifyGameInfo(int32_t type,
     extra = extra_storage.c_str();
   }
   ALOGD("notifyGameInfo type:%d route=%s%s", type, RouteName(decision.route), extra);
+  if (type == 103) {  // MSG_GAME_MODE: BALANCE/POWERSAVE/HIGHPERF(XMODE)
+    ApplyBoost(core_.OnGameMode(jsonData));
+  }
   return ndk::ScopedAStatus::ok();
 }
 
@@ -64,6 +135,7 @@ ndk::ScopedAStatus GameOptService::notifyTGPAfps(int32_t tgpaId,
                                                  int32_t* _aidl_return) {
   ALOGD("notifyTGPAfps targetFps:%d", tgpaId);
   *_aidl_return = core_.NotifyTgpaFps(tgpaId);
+  ApplyBoost(core_.OnTgpaFps(tgpaId));
   return ndk::ScopedAStatus::ok();
 }
 

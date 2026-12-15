@@ -1,6 +1,7 @@
 // Host unit tests for GameOptCore (donor dispatch semantics).
 #include <cstdio>
 #include <string>
+#include <utility>
 
 #include "GameOptCore.h"
 
@@ -99,6 +100,34 @@ void testFrameAndFps() {
   expect("frame count 2", core.FrameBufferProduceCount() == 2);
 }
 
+void testBoostTiers() {
+  using Tier = GameOptCore::BoostTier;
+  expect("fps 0 -> off", GameOptCore::TierForFps(0) == Tier::kOff);
+  expect("fps 30 -> low", GameOptCore::TierForFps(30) == Tier::kLow);
+  expect("fps 60 -> mid", GameOptCore::TierForFps(60) == Tier::kMid);
+  expect("fps 120 -> high", GameOptCore::TierForFps(120) == Tier::kHigh);
+  expect("mode HIGHPERF -> high",
+         GameOptCore::TierForGameMode("{\"mode\":\"HIGHPERF\"}") == Tier::kHigh);
+  expect("mode HIGHPERF XMODE -> high",
+         GameOptCore::TierForGameMode("HIGHPERF XMODE") == Tier::kHigh);
+  expect("mode POWERSAVE -> off",
+         GameOptCore::TierForGameMode("{\"mode\":\"POWERSAVE\"}") == Tier::kOff);
+  expect("mode BALANCE -> low",
+         GameOptCore::TierForGameMode("BALANCE") == Tier::kLow);
+  expect("mode unknown -> off", GameOptCore::TierForGameMode("{}") == Tier::kOff);
+  expect("high floors within SM7325 maxima",
+         GameOptCore::FloorsForTier(Tier::kHigh) == std::make_pair(1516800, 2054400));
+  expect("off floors zero",
+         GameOptCore::FloorsForTier(Tier::kOff) == std::make_pair(0, 0));
+
+  GameOptCore core;
+  expect("starts off", core.CurrentTier() == Tier::kOff);
+  core.OnTgpaFps(90);
+  expect("tgpa90 -> high", core.CurrentTier() == Tier::kHigh);
+  core.OnGameMode("POWERSAVE");
+  expect("powersave -> off", core.CurrentTier() == Tier::kOff);
+}
+
 void testKeyThread() {
   GameOptCore core;
   core.SetKeyThread("RenderThread");
@@ -115,6 +144,7 @@ int main() {
   testNamedCallbacks();
   testNotifyGameInfoRoutes();
   testFrameAndFps();
+  testBoostTiers();
   testKeyThread();
   if (failures != 0) {
     std::fprintf(stderr, "%d test(s) failed\n", failures);

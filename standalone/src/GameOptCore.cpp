@@ -153,4 +153,49 @@ int32_t GameOptCore::NotifyTgpaFps(int32_t tgpaId) {
   return 0;
 }
 
+GameOptCore::BoostTier GameOptCore::TierForFps(int32_t fps) {
+  if (fps >= 90) return BoostTier::kHigh;
+  if (fps >= 50) return BoostTier::kMid;
+  if (fps > 0) return BoostTier::kLow;
+  return BoostTier::kOff;
+}
+
+GameOptCore::BoostTier GameOptCore::TierForGameMode(const std::string& jsonData) {
+  if (jsonData.find("POWERSAVE") != std::string::npos) return BoostTier::kOff;
+  if (jsonData.find("HIGHPERF") != std::string::npos) return BoostTier::kHigh;
+  if (jsonData.find("BALANCE") != std::string::npos) return BoostTier::kLow;
+  return BoostTier::kOff;
+}
+
+std::pair<int32_t, int32_t> GameOptCore::FloorsForTier(BoostTier tier) {
+  // SM7325 verified available frequencies:
+  //   policy0 (cpu0-5): 300000 691200 806400 940800 1152000 1324800 1516800
+  //                     1651200 1804800
+  //   policy4 (cpu6-7): 691200 940800 1228800 1344000 1516800 1651200
+  //                     1900800 2054400 2131200 2400000
+  switch (tier) {
+    case BoostTier::kLow:
+      return {806400, 1228800};
+    case BoostTier::kMid:
+      return {1152000, 1651200};
+    case BoostTier::kHigh:
+      return {1516800, 2054400};
+    case BoostTier::kOff:
+    default:
+      return {0, 0};
+  }
+}
+
+GameOptCore::BoostTier GameOptCore::OnTgpaFps(int32_t fps) {
+  const BoostTier tier = TierForFps(fps);
+  tier_.store(static_cast<int>(tier));
+  return tier;
+}
+
+GameOptCore::BoostTier GameOptCore::OnGameMode(const std::string& jsonData) {
+  const BoostTier tier = TierForGameMode(jsonData);
+  tier_.store(static_cast<int>(tier));
+  return tier;
+}
+
 }  // namespace oplus::gameopt
