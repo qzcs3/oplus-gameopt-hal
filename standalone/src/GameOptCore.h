@@ -6,6 +6,7 @@
 #include <mutex>
 #include <optional>
 #include <string>
+#include <utility>
 
 namespace oplus::gameopt {
 
@@ -61,6 +62,20 @@ class GameOptCore {
   bool GpaActive() const;
   size_t NamedCallbackCount() const;
 
+  // Type-100 (PACKAGE_SWITCH) handling. Payloads look like
+  // {"package":<pkg>,"pid":<pid>,...}: pid>0 = game entered/foregrounded,
+  // pid<0 = game exited. BALANCE mode events only engage boosts while a
+  // game is active (the exit burst re-sends BALANCE after pid<0, which
+  // must not re-apply). Verified live against oiface/Game Space traffic.
+  enum class PackageAction { kNone, kEnter, kSwitch, kExit };
+  PackageAction OnPackageEvent(const std::string& jsonData);
+  bool GameActive() const { return game_active_.load(); }
+  static std::optional<std::string> ExtractPackage(const std::string& text);
+  // Type-100 payloads look like
+  // {"package":<pkg>,"pid":<pid>,"pkgStatus":<n>,"secondPackage":<pkg>}.
+  // Exit events carry pid=-1 (observed live); enter events carry pid>0.
+  static std::optional<long> PackagePid(const std::string& jsonData);
+
   void SetKeyThread(const std::string& name);
   const std::string& KeyThread() const { return key_thread_; }
 
@@ -102,6 +117,7 @@ class GameOptCore {
   static SceneChange ParseSceneChange(const std::string& json);
 
   mutable std::mutex mutex_;
+  std::string current_pkg_;
   bool has_callback_ = false;
   std::map<std::string, bool> named_callbacks_;  // name -> present
   bool gpa_active_flag_ = false;
@@ -117,6 +133,7 @@ class GameOptCore {
   std::atomic<int64_t> last_consume_{0};
   std::atomic<int64_t> last_reserve_{0};
   std::atomic<int> tier_{0};
+  std::atomic<bool> game_active_{false};
 };
 
 }  // namespace oplus::gameopt

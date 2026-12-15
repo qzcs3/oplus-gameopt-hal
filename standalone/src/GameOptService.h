@@ -16,9 +16,10 @@ namespace oplus::gameopt {
 // Donor dispatch layer ported faithfully (see GameOptCore). Boost decisions
 // the donor applied through its strategy engine + perf locks are applied
 // here as cpufreq scaling_min_freq floors (HAL-M14b, SM7325-clamped,
-// restored on release); oiface is paused at boot (see init rc) so the two
-// boost writers cannot fight over the same nodes. GPA frame analysis and
-// synthesized callbacks remain donor-internal and are not fabricated.
+// restored on release). oiface deliberately keeps running: it is the
+// sender of the type-100 package events used for exit detection, and its
+// perf locks compose with these floors by max in the kernel. GPA frame
+// analysis and synthesized callbacks remain donor-internal, not fabricated.
 class GameOptService final
     : public aidl::vendor::oplus::hardware::gameopt::BnGameOptHalService {
  public:

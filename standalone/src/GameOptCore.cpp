@@ -1,6 +1,8 @@
 #include "GameOptCore.h"
 
+#include <algorithm>
 #include <cstdlib>
+#include <string>
 #include <vector>
 
 namespace oplus::gameopt {
@@ -77,6 +79,95 @@ bool GameOptCore::GpaActive() const {
 size_t GameOptCore::NamedCallbackCount() const {
   std::lock_guard<std::mutex> lock(mutex_);
   return named_callbacks_.size();
+}
+
+std::optional<long> GameOptCore::PackagePid(const std::string& jsonData) {
+  const size_t pos = jsonData.find("\"pid\":");
+  if (pos == std::string::npos) {
+    return std::nullopt;
+  }
+  char* end = nullptr;
+  const long pid = std::strtol(jsonData.c_str() + pos + 6, &end, 10);
+  if (end == jsonData.c_str() + pos + 6) {
+    return std::nullopt;
+  }
+  return pid;
+}
+
+std::optional<std::string> GameOptCore::ExtractPackage(const std::string& text) {
+  // oiface type-100 payloads use unquoted JSON values:
+  // {"package":me.weishu.kernelsu,"pid":8240,...}. Prefer that shape,
+  // then fall back to the first quoted dotted token.
+  const size_t ppos = text.find("\"package\":");
+  if (ppos != std::string::npos) {
+    size_t start = ppos + 10;
+    if (start < text.size() && text[start] == '"') {
+      ++start;  // quoted variant {"package":"com.foo.bar"}
+    }
+    const size_t comma = text.find(',', start);
+    const size_t brace = text.find('}', start);
+    const size_t end = comma == std::string::npos
+                           ? brace
+                           : (brace == std::string::npos ? comma
+                                                          : std::min(comma, brace));
+    if (end != std::string::npos && end > start) {
+      std::string token = text.substr(start, end - start);
+      if (!token.empty() && token.back() == '"') {
+        token.pop_back();
+      }
+      return token;
+    }
+  }
+  size_t i = 0;
+  while (i < text.size()) {
+    const size_t q1 = text.find('"', i);
+    if (q1 == std::string::npos) break;
+    const size_t q2 = text.find('"', q1 + 1);
+    if (q2 == std::string::npos) break;
+    const std::string token = text.substr(q1 + 1, q2 - q1 - 1);
+    bool dotted = false;
+    bool valid = !token.empty();
+    for (char c : token) {
+      if (c == '.') dotted = true;
+      if (!(c == '.' || c == '_' ||
+            (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') ||
+            (c >= '0' && c <= '9'))) {
+        valid = false;
+        break;
+      }
+    }
+    if (valid && dotted && token.find('.') != token.size() - 1) {
+      return token;
+    }
+    i = q2 + 1;
+  }
+  return std::nullopt;
+}
+
+GameOptCore::PackageAction GameOptCore::OnPackageEvent(
+    const std::string& jsonData) {
+  const auto pid = PackagePid(jsonData);
+  if (!pid.has_value()) {
+    return PackageAction::kNone;
+  }
+  if (*pid < 0) {
+    std::lock_guard<std::mutex> lock(mutex_);
+    current_pkg_.clear();
+    game_active_.store(false);
+    return PackageAction::kExit;
+  }
+  const auto pkg = ExtractPackage(jsonData);
+  std::lock_guard<std::mutex> lock(mutex_);
+  const bool was_active = game_active_.load();
+  game_active_.store(true);
+  if (pkg.has_value()) {
+    if (was_active && !current_pkg_.empty() && *pkg != current_pkg_) {
+      current_pkg_ = *pkg;
+      return PackageAction::kSwitch;
+    }
+    current_pkg_ = *pkg;
+  }
+  return PackageAction::kEnter;
 }
 
 void GameOptCore::SetKeyThread(const std::string& name) {
@@ -161,9 +252,25 @@ GameOptCore::BoostTier GameOptCore::TierForFps(int32_t fps) {
 }
 
 GameOptCore::BoostTier GameOptCore::TierForGameMode(const std::string& jsonData) {
+  // Donor GAME_MODE payload is a numeric string parsed with stoi:
+  // 0=BALANCE, 1=POWERSAVE, 2=HIGHPERF, 3=HIGHPERF XMODE (invalid -> -1).
+  // Name substrings are also accepted for robustness.
   if (jsonData.find("POWERSAVE") != std::string::npos) return BoostTier::kOff;
   if (jsonData.find("HIGHPERF") != std::string::npos) return BoostTier::kHigh;
   if (jsonData.find("BALANCE") != std::string::npos) return BoostTier::kLow;
+  char* end = nullptr;
+  const long mode = std::strtol(jsonData.c_str(), &end, 10);
+  if (end != jsonData.c_str()) {
+    switch (mode) {
+      case 2:
+      case 3:
+        return BoostTier::kHigh;
+      case 0:
+        return BoostTier::kLow;
+      default:
+        return BoostTier::kOff;
+    }
+  }
   return BoostTier::kOff;
 }
 
@@ -193,7 +300,12 @@ GameOptCore::BoostTier GameOptCore::OnTgpaFps(int32_t fps) {
 }
 
 GameOptCore::BoostTier GameOptCore::OnGameMode(const std::string& jsonData) {
-  const BoostTier tier = TierForGameMode(jsonData);
+  BoostTier tier = TierForGameMode(jsonData);
+  // BALANCE only engages while a game is foreground (see OnPackageEvent);
+  // the post-exit BALANCE in the exit burst must not re-apply boosts.
+  if (tier == BoostTier::kLow && !game_active_.load()) {
+    tier = BoostTier::kOff;
+  }
   tier_.store(static_cast<int>(tier));
   return tier;
 }

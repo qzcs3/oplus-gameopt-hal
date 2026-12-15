@@ -115,6 +115,12 @@ void testBoostTiers() {
   expect("mode BALANCE -> low",
          GameOptCore::TierForGameMode("BALANCE") == Tier::kLow);
   expect("mode unknown -> off", GameOptCore::TierForGameMode("{}") == Tier::kOff);
+  // Donor wire format: numeric strings via stoi (0/1/2/3).
+  expect("mode '0' -> low", GameOptCore::TierForGameMode("0") == Tier::kLow);
+  expect("mode '1' -> off", GameOptCore::TierForGameMode("1") == Tier::kOff);
+  expect("mode '2' -> high", GameOptCore::TierForGameMode("2") == Tier::kHigh);
+  expect("mode '3' -> high", GameOptCore::TierForGameMode("3") == Tier::kHigh);
+  expect("mode '9' -> off", GameOptCore::TierForGameMode("9") == Tier::kOff);
   expect("high floors within SM7325 maxima",
          GameOptCore::FloorsForTier(Tier::kHigh) == std::make_pair(1516800, 2054400));
   expect("off floors zero",
@@ -126,6 +132,53 @@ void testBoostTiers() {
   expect("tgpa90 -> high", core.CurrentTier() == Tier::kHigh);
   core.OnGameMode("POWERSAVE");
   expect("powersave -> off", core.CurrentTier() == Tier::kOff);
+}
+
+void testPackageSwitch() {
+  expect("extract json package",
+         GameOptCore::ExtractPackage("{\"package\":\"com.foo.bar\"}") ==
+             std::optional<std::string>("com.foo.bar"));
+  expect("extract plain quoted",
+         GameOptCore::ExtractPackage("\"me.weishu.kernelsu\"") ==
+             std::optional<std::string>("me.weishu.kernelsu"));
+  expect("no package in payload", !GameOptCore::ExtractPackage("{}").has_value());
+  expect("no dotted token skipped",
+         !GameOptCore::ExtractPackage("{\"mode\":\"BALANCE\"}").has_value());
+
+  using Action = GameOptCore::PackageAction;
+  GameOptCore core;
+  expect("enter sets active",
+         core.OnPackageEvent("{\"package\":com.game.one,\"pid\":111}") == Action::kEnter &&
+             core.GameActive());
+  expect("same pkg enter again",
+         core.OnPackageEvent("{\"package\":com.game.one,\"pid\":111}") == Action::kEnter);
+  expect("different pkg switches",
+         core.OnPackageEvent("{\"package\":com.android.launcher,\"pid\":222}") ==
+             Action::kSwitch);
+  expect("exit clears active",
+         core.OnPackageEvent("{\"package\":com.android.launcher,\"pid\":-1}") ==
+             Action::kExit &&
+             !core.GameActive());
+  expect("BALANCE without active game -> off",
+         core.OnGameMode("0") == GameOptCore::BoostTier::kOff);
+  core.OnPackageEvent("{\"package\":com.game.one,\"pid\":333}");
+  expect("BALANCE with active game -> low",
+         core.OnGameMode("0") == GameOptCore::BoostTier::kLow);
+
+  // Real oiface payloads (observed live 2026-12-15).
+  const std::string enter =
+      "{\"package\":me.weishu.kernelsu,\"pid\":8240,\"pkgStatus\":12,"
+      "\"secondPackage\":com.android.launcher}";
+  const std::string exit =
+      "{\"package\":me.weishu.kernelsu,\"pid\":-1,\"pkgStatus\":1,"
+      "\"secondPackage\":com.android.launcher:8240}";
+  expect("extract oiface enter package",
+         GameOptCore::ExtractPackage(enter) ==
+             std::optional<std::string>("me.weishu.kernelsu"));
+  expect("oiface enter pid > 0",
+         GameOptCore::PackagePid(enter).has_value() && *GameOptCore::PackagePid(enter) == 8240);
+  expect("oiface exit pid < 0",
+         GameOptCore::PackagePid(exit).has_value() && *GameOptCore::PackagePid(exit) < 0);
 }
 
 void testKeyThread() {
@@ -145,6 +198,7 @@ int main() {
   testNotifyGameInfoRoutes();
   testFrameAndFps();
   testBoostTiers();
+  testPackageSwitch();
   testKeyThread();
   if (failures != 0) {
     std::fprintf(stderr, "%d test(s) failed\n", failures);

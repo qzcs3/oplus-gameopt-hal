@@ -4,6 +4,8 @@
 #include <sys/stat.h>
 #include <unistd.h>
 
+#include <sys/system_properties.h>
+
 #include <cstdio>
 #include <cstdlib>
 #include <mutex>
@@ -64,38 +66,47 @@ bool WriteIntFile(const char* path, int32_t value) {
 
 bool GameOptService::ApplyBoost(GameOptCore::BoostTier tier) {
   std::lock_guard<std::mutex> lock(mutex_);
-  if (tier == applied_tier_) {
-    return tier != GameOptCore::BoostTier::kOff;
-  }
-  const auto floors = GameOptCore::FloorsForTier(tier);
-  if (tier == GameOptCore::BoostTier::kOff) {
-    bool restored = true;
-    if (saved_policy0_min_ >= 0) {
-      restored &= WriteIntFile(kPolicy0MinFreq, saved_policy0_min_);
+  const bool active = tier != GameOptCore::BoostTier::kOff;
+  bool floors_ok = true;
+  if (tier != applied_tier_) {
+    if (active) {
+      if (saved_policy0_min_ < 0) {
+        ReadIntFile(kPolicy0MinFreq, &saved_policy0_min_);
+      }
+      if (saved_policy4_min_ < 0) {
+        ReadIntFile(kPolicy4MinFreq, &saved_policy4_min_);
+      }
+      const auto floors = GameOptCore::FloorsForTier(tier);
+      const bool ok0 = WriteIntFile(kPolicy0MinFreq, floors.first);
+      const bool ok4 = WriteIntFile(kPolicy4MinFreq, floors.second);
+      ALOGI("GameOpt boost tier=%d policy0 %d->%d policy4 %d->%d (ok=%d%d)",
+            static_cast<int>(tier), saved_policy0_min_, floors.first,
+            saved_policy4_min_, floors.second, ok0 ? 1 : 0, ok4 ? 1 : 0);
+      floors_ok = ok0 && ok4;
+      if (floors_ok) {
+        applied_tier_ = tier;
+      }
+    } else {
+      bool restored = true;
+      if (saved_policy0_min_ >= 0) {
+        restored &= WriteIntFile(kPolicy0MinFreq, saved_policy0_min_);
+      }
+      if (saved_policy4_min_ >= 0) {
+        restored &= WriteIntFile(kPolicy4MinFreq, saved_policy4_min_);
+      }
+      ALOGI("GameOpt boost off (restored=%d)", restored ? 1 : 0);
+      applied_tier_ = tier;
+      floors_ok = restored;
     }
-    if (saved_policy4_min_ >= 0) {
-      restored &= WriteIntFile(kPolicy4MinFreq, saved_policy4_min_);
-    }
-    ALOGI("GameOpt boost off (restored=%d)", restored ? 1 : 0);
-    applied_tier_ = tier;
-    return false;
   }
-  if (saved_policy0_min_ < 0) {
-    ReadIntFile(kPolicy0MinFreq, &saved_policy0_min_);
-  }
-  if (saved_policy4_min_ < 0) {
-    ReadIntFile(kPolicy4MinFreq, &saved_policy4_min_);
-  }
-  const bool ok0 = WriteIntFile(kPolicy0MinFreq, floors.first);
-  const bool ok4 = WriteIntFile(kPolicy4MinFreq, floors.second);
-  ALOGI("GameOpt boost tier=%d policy0 %d->%d policy4 %d->%d (ok=%d%d)",
-        static_cast<int>(tier), saved_policy0_min_, floors.first,
-        saved_policy4_min_, floors.second, ok0 ? 1 : 0, ok4 ? 1 : 0);
-  if (ok0 && ok4) {
-    applied_tier_ = tier;
-    return true;
-  }
-  return false;
+  // NOTE (HAL-M14c retracted): oiface is deliberately NOT paused while
+  // boosted. Live testing proved oiface is the sender of the type-100
+  // package-exit events this service relies on to release boosts, and
+  // Game Space (type-103 sender) is a different process. Pausing oiface
+  // deadlocks exit detection (floors stuck). Boost composition is safe:
+  // oiface's perf locks and these scaling_min_freq floors compose by
+  // taking the max in the kernel/cpufreq layer.
+  return active && floors_ok;
 }
 
 ndk::ScopedAStatus GameOptService::notifyGameInfo(int32_t type,
@@ -116,9 +127,25 @@ ndk::ScopedAStatus GameOptService::notifyGameInfo(int32_t type,
     extra_storage = " time=" + std::to_string(decision.logicStartTime);
     extra = extra_storage.c_str();
   }
-  ALOGD("notifyGameInfo type:%d route=%s%s", type, RouteName(decision.route), extra);
+  ALOGD("notifyGameInfo type:%d route=%s%s json=%.240s", type,
+        RouteName(decision.route), extra, jsonData.c_str());
   if (type == 103) {  // MSG_GAME_MODE: BALANCE/POWERSAVE/HIGHPERF(XMODE)
     ApplyBoost(core_.OnGameMode(jsonData));
+  } else if (type == 100) {  // MSG_PACKAGE_SWITCH
+    using Action = GameOptCore::PackageAction;
+    switch (core_.OnPackageEvent(jsonData)) {
+      case Action::kExit:
+        ALOGI("game package exited (pid<0), releasing boosts");
+        ApplyBoost(GameOptCore::BoostTier::kOff);
+        break;
+      case Action::kSwitch:
+        ALOGI("game package switched, releasing boosts");
+        ApplyBoost(GameOptCore::BoostTier::kOff);
+        break;
+      case Action::kEnter:
+      case Action::kNone:
+        break;
+    }
   }
   return ndk::ScopedAStatus::ok();
 }

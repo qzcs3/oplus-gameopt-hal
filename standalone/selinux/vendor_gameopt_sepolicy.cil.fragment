@@ -75,3 +75,13 @@
 ; originals restored on release).
 (allow oplus_hal_gameopt sysfs_devices_system_cpu (dir (search read open getattr)))
 (allow oplus_hal_gameopt sysfs_devices_system_cpu (file (read write open getattr)))
+
+; HAL-M14c (reverted in v71): oiface pause was retracted — oiface sends the
+; type-100 exit events boost release depends on (proven live). The service
+; only sets persist.sys.oiface.enable=2 once at startup (migration from
+; the v65/v66 persisted 0); property_socket/init connectto rules remain
+; for that one-time set.
+(allow oplus_hal_gameopt property_socket_30_0 (sock_file (write)))
+(allow oplus_hal_gameopt init_30_0 (unix_stream_socket (connectto)))
+(allow oplus_hal_gameopt system_prop (property_service (set)))
+(allow oplus_hal_gameopt system_prop (file (read getattr map open)))

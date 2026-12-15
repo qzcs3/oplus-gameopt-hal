@@ -5,6 +5,8 @@
 // the message server (dispatch is synchronous into GameOptCore here).
 #define LOG_TAG "gameoptHal"
 
+#include <sys/system_properties.h>
+
 #include <aidl/vendor/oplus/hardware/gameopt/IGameOptHalService.h>
 #include <android/binder_manager.h>
 #include <android/binder_process.h>
@@ -17,6 +19,12 @@
 
 int main() {
   ALOGI("oplus gameopt service init!");
+
+  // Migration: v65/v66 persisted persist.sys.oiface.enable=0 (oiface
+  // paused-at-boot experiment, reverted in v71 — pausing oiface deadlocks
+  // boost release since oiface sends the type-100 exit events). Force the
+  // stock value 2 once; oiface's own rc triggers handle start/stop.
+  ::__system_property_set("persist.sys.oiface.enable", "2");
 
   ABinderProcess_setThreadPoolMaxThreadCount(0);
 
