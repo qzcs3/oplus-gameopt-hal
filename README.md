@@ -45,7 +45,7 @@ and does not shadow `libcutils`: it links only to `libbinder_ndk`, `liblog`,
 
 ## Prebuilt
 
-[Get Prebuilt](https://github.com/Xia-s-Projekt/oplus-gameopt-hal/releases/latest) — AArch64 ODM archive containing the service under `odm/bin/hw/`, its init rc under `odm/etc/init/`, and the VINTF manifest under `odm/etc/vintf/manifest/`.
+No prebuilt archives are published for this A52s fork — build from source (see below) and stage into the A52s ColorOS 17.0.1 vendor image.
 
 ## Central debug logging
 
@@ -88,3 +88,15 @@ The stripped release binary is written to
 Copy the built service to `vendor/bin/hw/vendor.oplus.hardware.gameopt-service`
 in an unpacked vendor tree. The init rc and VINTF manifest that reference that
 path are supplied by the target platform.
+
+---
+
+## Target device & community
+
+Ported for **ColorOS 17.0.1 (Android 17) on the Samsung Galaxy A52s 5G
+(`a52sxq`, SM7325)** — clean-room implementation bound to the real A52s
+sysfs/hardware nodes; no donor-only nodes and no fabricated values.
+
+**Telegram**
+- Main channel: [@CoreXports](https://t.me/CoreXports)
+- Discussion group: [@CoreXHubb](https://t.me/CoreXHubb)
